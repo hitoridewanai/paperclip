@@ -1,5 +1,5 @@
 import { useEffect, useRef, type ReactNode } from "react";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueryClient, type Query } from "@tanstack/react-query";
 import { MAX_AGENT_AVATAR_BYTES, type Agent } from "@paperclipai/shared";
 import { agentsApi } from "../api/agents";
 import { queryKeys } from "../lib/queryKeys";
@@ -23,11 +23,13 @@ export function AgentAvatarField({ agent, blockedReason, onError, children }: {
     },
     onMutate: () => onError(null),
     onSuccess: (_, { target }) => {
-      queryClient.invalidateQueries({ predicate: query => query.queryKey.some(part => part === target.id || part === target.companyId), refetchType: "none" });
+      const keyed = (query: Query) => query.queryKey.some(part => part === target.id || part === target.companyId);
+      queryClient.invalidateQueries({ predicate: keyed, refetchType: "none" });
       queryClient.invalidateQueries({ queryKey: queryKeys.agents.list(target.companyId) });
       queryClient.invalidateQueries({ queryKey: queryKeys.agents.configRevisions(target.id) });
       queryClient.invalidateQueries({ queryKey: queryKeys.agents.detail(target.id) });
       queryClient.invalidateQueries({ queryKey: queryKeys.agents.detail(agentRouteRef(target)) });
+      queryClient.refetchQueries({ type: "active", predicate: query => keyed(query) && JSON.stringify(query.state.data ?? null).includes(target.id) }, { cancelRefetch: false });
     },
     onError: (err, { target }) => {
       if (target.id === shownAgentId.current) onError(err instanceof Error ? err.message : "Could not update the avatar");

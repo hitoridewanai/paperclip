@@ -1,11 +1,14 @@
 // @vitest-environment jsdom
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { appearanceForPalette, type Agent } from "@paperclipai/shared";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { queryKeys } from "../lib/queryKeys";
 import { AgentAvatarField } from "./AgentAvatarField";
+import { WorkTimelineChart } from "./timeline/WorkTimelineChart";
+
+vi.mock("@/lib/router", () => ({ useLocation: () => ({ pathname: "/PAP/timeline" }) }));
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -120,15 +123,37 @@ it("refuses to change the avatar while configuration edits are unsaved, and says
   expect(uploadButton()!.title).toBe(blockedReason);
 });
 
-it("makes other surfaces that show the agent refetch the new avatar", async () => {
-  const timeline = vi.fn(async () => ({ actors: [] }));
-  const loadTimeline = () => client.prefetchQuery({ queryKey: queryKeys.workTimeline("company-1"), queryFn: timeline, staleTime: 30_000 });
-  await loadTimeline();
-  await render();
-  await selectFile(new File([new Uint8Array([137, 80, 78, 71])], "face.png", { type: "image/png" }));
-  await vi.waitFor(() => expect(client.getMutationCache().getAll()[0]!.state.status).toBe("success"));
-  await loadTimeline();
-  expect(timeline).toHaveBeenCalledTimes(2);
+it("shows the new avatar on a timeline that is already open when the upload finishes", async () => {
+  const actor = (customAvatarAssetId?: string) => ({ id: "agent:agent-1", type: "agent" as const, name: "Codex Coder",
+    appearance: { ...appearanceForPalette("deep-tide"), ...(customAvatarAssetId ? { customAvatarAssetId } : {}) } });
+  const timeline = vi.fn(async () => ({
+    actors: [actor(timeline.mock.calls.length > 1 ? assetId : undefined)],
+    spans: [{ actorId: "agent:agent-1", laneHint: null, runId: "run-1", issueId: "issue-1", issueIdentifier: null, issueTitle: null,
+      start: "2026-07-02T09:00:00Z", end: "2026-07-02T10:00:00Z", status: "completed" as const }],
+    events: [], edges: [],
+    pagination: { limit: 200, offset: 0, totalIssues: 1, hasMore: false },
+    window: { from: "2026-07-02T00:00:00Z", to: "2026-07-03T00:00:00Z", capped: false },
+  }));
+  const untouched = vi.fn(async () => ({ inbox: 3 }));
+  function OpenTimeline() {
+    const { data } = useQuery({ queryKey: [...queryKeys.workTimeline("company-1"), "2026-07-02", "2026-07-02", null], queryFn: timeline });
+    useQuery({ queryKey: queryKeys.sidebarBadges("company-1"), queryFn: untouched });
+    return data ? <WorkTimelineChart zoom="hour" nowMs={Date.parse("2026-07-02T12:00:00Z")} data={data} /> : null;
+  }
+  const timelineContainer = document.createElement("div");
+  const timelineRoot = createRoot(timelineContainer);
+  const icon = () => timelineContainer.querySelector('image[data-testid="timeline-agent-icon"]')?.getAttribute("href");
+  try {
+    await act(async () => timelineRoot.render(<QueryClientProvider client={client}><OpenTimeline /></QueryClientProvider>));
+    await vi.waitFor(() => expect(icon()).toMatch(/^\/api\/agent-avatars\//));
+    await render();
+    await selectFile(new File([new Uint8Array([137, 80, 78, 71])], "face.png", { type: "image/png" }));
+    await vi.waitFor(() => expect(icon()).toMatch(new RegExp(`^/api/assets/${assetId}/content\\?size=\\d+$`)));
+    expect(timeline).toHaveBeenCalledTimes(2);
+    expect(untouched).toHaveBeenCalledTimes(1);
+  } finally {
+    await act(async () => timelineRoot.unmount());
+  }
 });
 
 it.each(["terminated", "pending_approval"] as const)("keeps the avatar read-only for %s agents", async (status) => {
