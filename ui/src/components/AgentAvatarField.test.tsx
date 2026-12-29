@@ -7,6 +7,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { queryKeys } from "../lib/queryKeys";
 import { AgentAvatarField } from "./AgentAvatarField";
 import { WorkTimelineChart } from "./timeline/WorkTimelineChart";
+import { AgentRefChip } from "../pages/secrets/proposal-review";
 
 vi.mock("@/lib/router", () => ({ useLocation: () => ({ pathname: "/PAP/timeline" }) }));
 
@@ -123,7 +124,7 @@ it("refuses to change the avatar while configuration edits are unsaved, and says
   expect(uploadButton()!.title).toBe(blockedReason);
 });
 
-it("shows the new avatar on a timeline that is already open when the upload finishes", async () => {
+it("shows the new avatar on an open timeline and secret proposal when the upload finishes", async () => {
   const actor = (customAvatarAssetId?: string) => ({ id: "agent:agent-1", type: "agent" as const, name: "Codex Coder",
     appearance: { ...appearanceForPalette("deep-tide"), ...(customAvatarAssetId ? { customAvatarAssetId } : {}) } });
   const timeline = vi.fn(async () => ({
@@ -136,22 +137,30 @@ it("shows the new avatar on a timeline that is already open when the upload fini
   }));
   const untouched = vi.fn(async () => ({ inbox: 3 }));
   const mentionsAgent = vi.fn(async () => [{ id: "run-1", agentId: "agent-1" }]);
+  const proposals = vi.fn(async () => [{ id: "proposal-1", proposedBy: { id: "agent-1", name: "Codex Coder", icon: null, appearance: actor(proposals.mock.calls.length > 1 ? assetId : undefined).appearance } }]);
+  const issueRuns = vi.fn(async () => []);
   function OpenTimeline() {
     const { data } = useQuery({ queryKey: [...queryKeys.workTimeline("company-1"), "2026-07-02", "2026-07-02", null], queryFn: timeline });
     useQuery({ queryKey: queryKeys.sidebarBadges("company-1"), queryFn: untouched });
     useQuery({ queryKey: [...queryKeys.heartbeats("company-1", "agent-1"), "summary"], queryFn: mentionsAgent });
-    return data ? <WorkTimelineChart zoom="hour" nowMs={Date.parse("2026-07-02T12:00:00Z")} data={data} /> : null;
+    const pending = useQuery({ queryKey: queryKeys.secrets.proposals("company-1"), queryFn: proposals }).data;
+    useQuery({ queryKey: queryKeys.issues.liveRuns("issue-1"), queryFn: issueRuns });
+    return <>{data ? <WorkTimelineChart zoom="hour" nowMs={Date.parse("2026-07-02T12:00:00Z")} data={data} /> : null}{pending?.[0] ? <AgentRefChip agent={pending[0].proposedBy} /> : null}</>;
   }
   const timelineContainer = document.createElement("div");
   const timelineRoot = createRoot(timelineContainer);
   const icon = () => timelineContainer.querySelector('image[data-testid="timeline-agent-icon"]')?.getAttribute("href");
+  const chip = () => timelineContainer.querySelector("img")?.getAttribute("src");
   try {
     await act(async () => timelineRoot.render(<QueryClientProvider client={client}><OpenTimeline /></QueryClientProvider>));
     await vi.waitFor(() => expect(icon()).toMatch(/^\/api\/agent-avatars\//));
+    expect(chip()).toMatch(/^\/api\/agent-avatars\//);
     await render();
     await selectFile(new File([new Uint8Array([137, 80, 78, 71])], "face.png", { type: "image/png" }));
     await vi.waitFor(() => expect(icon()).toMatch(new RegExp(`^/api/assets/${assetId}/content\\?size=\\d+$`)));
+    await vi.waitFor(() => expect(chip()).toMatch(new RegExp(`^/api/assets/${assetId}/content\\?size=\\d+$`)));
     expect(timeline).toHaveBeenCalledTimes(2);
+    expect(issueRuns).toHaveBeenCalledTimes(2);
     expect(untouched).toHaveBeenCalledTimes(1);
     expect(mentionsAgent).toHaveBeenCalledTimes(1);
   } finally {

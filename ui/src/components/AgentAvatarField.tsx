@@ -31,6 +31,9 @@ export function AgentAvatarField({ agent, blockedReason, onError, children }: {
       queryClient.invalidateQueries({ queryKey: queryKeys.workTimeline(target.companyId) });
       queryClient.invalidateQueries({ queryKey: queryKeys.liveRuns(target.companyId) });
       queryClient.invalidateQueries({ queryKey: ["costs", target.companyId] });
+      queryClient.invalidateQueries({ queryKey: ["secret-proposals", target.companyId] });
+      queryClient.invalidateQueries({ queryKey: ["issues", "live-runs"] });
+      queryClient.invalidateQueries({ queryKey: ["issues", "active-run"] });
     },
     onError: (err, { target }) => {
       if (target.id === shownAgentId.current) onError(err instanceof Error ? err.message : "Could not update the avatar");
